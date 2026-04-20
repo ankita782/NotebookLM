@@ -1,0 +1,13 @@
+.env
+.env.yaml
+*.json
+!package.json
+__pycache__/
+*.pyc
+.venv/
+venv/
+dist/
+*.egg-info/
+watch_state.json
+.auth_state.json
+config/notebooks.json

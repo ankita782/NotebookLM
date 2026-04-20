@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>NotebookLM Automation — Flow</title>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #f4f6f9;
+      padding: 32px;
+    }
+    h1 {
+      text-align: center;
+      color: #1a1a2e;
+      font-size: 22px;
+      margin-bottom: 6px;
+      letter-spacing: 0.3px;
+    }
+    .subtitle {
+      text-align: center;
+      color: #666;
+      font-size: 13px;
+      margin-bottom: 28px;
+    }
+    .card {
+      background: #fff;
+      border-radius: 12px;
+      box-shadow: 0 2px 16px rgba(0,0,0,0.08);
+      padding: 32px 40px;
+      margin-bottom: 32px;
+    }
+    .card h2 {
+      font-size: 14px;
+      font-weight: 600;
+      color: #444;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      margin-bottom: 20px;
+      border-bottom: 2px solid #eee;
+      padding-bottom: 8px;
+    }
+    .mermaid { overflow-x: auto; }
+
+    /* Legend */
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-top: 24px;
+      padding-top: 16px;
+      border-top: 1px solid #eee;
+    }
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: #555;
+    }
+    .dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 3px;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+
+<h1>NotebookLM Bulk Uploader — Automation Flow</h1>
+<p class="subtitle">End-to-end Playwright browser automation for uploading documents to NotebookLM notebooks</p>
+
+<!-- ─────────────────────────────────────────────────────────── -->
+<!-- DIAGRAM 1: Overall System Flow                              -->
+<!-- ─────────────────────────────────────────────────────────── -->
+<div class="card">
+  <h2>Overall System Flow</h2>
+  <div class="mermaid">
+flowchart TD
+    A([👤 User runs command]) --> B{Which flag?}
+
+    B -->|"--login"| C["🔑 auth.py\nOpen visible Chrome browser"]
+    C --> D["User logs in manually\nwith Salesforce Google account"]
+    D --> E["Save session to\n.auth_state.json\nchmod 600"]
+    E --> F([✅ Session saved\nFuture runs skip login])
+
+    B -->|"--dry-run"| G["config.py\nLoad & validate\nnotebooks.json"]
+    G --> H["Print plan:\nnotebook names +\nfile paths + URLs"]
+    H --> I([✅ No upload — preview only])
+
+    B -->|"--only 'RLM'"| J["config.py\nLoad & validate\nnotebooks.json"]
+    B -->|"no flag = all notebooks"| J
+
+    J --> K["auth.py\nLoad .auth_state.json\ninto Chromium browser"]
+    K --> L{"Session\nstill valid?"}
+    L -->|"Redirected to\nGoogle login"| M([❌ Session expired\nRe-run --login])
+    L -->|"NotebookLM\nloaded OK"| N["Loop: for each\nconfigured notebook"]
+    N --> O["uploader.py\nProcess notebook"]
+    O --> P{"More\nnotebooks?"}
+    P -->|yes| N
+    P -->|no| Q["Print UPLOAD SUMMARY\nOK / PARTIAL / FAILED"]
+    Q --> R([✅ Done])
+
+    style A fill:#4A90D9,color:#fff,stroke:none
+    style F fill:#27ae60,color:#fff,stroke:none
+    style I fill:#27ae60,color:#fff,stroke:none
+    style R fill:#27ae60,color:#fff,stroke:none
+    style M fill:#e74c3c,color:#fff,stroke:none
+    style C fill:#8e44ad,color:#fff,stroke:none
+    style G fill:#e67e22,color:#fff,stroke:none
+    style J fill:#e67e22,color:#fff,stroke:none
+    style K fill:#8e44ad,color:#fff,stroke:none
+    style O fill:#2980b9,color:#fff,stroke:none
+  </div>
+</div>
+
+<!-- ─────────────────────────────────────────────────────────── -->
+<!-- DIAGRAM 2: Per-Notebook Upload Flow                         -->
+<!-- ─────────────────────────────────────────────────────────── -->
+<div class="card">
+  <h2>Per-Notebook Upload Flow (uploader.py)</h2>
+  <div class="mermaid">
+flowchart TD
+    A(["📓 Process notebook\ne.g. RLM"]) --> B{"sources\nconfigured?"}
+    B -->|"sources: []"| C(["⏭ Skip — nothing to upload"])
+    B -->|"sources exist"| D
+
+    D["open_notebook()\nGo to notebook URL\n+ ?addSource=true\nwait_until=domcontentloaded"] --> E{"'Upload files'\nbutton visible\nwithin 15s?"}
+
+    E -->|"No"| F(["❌ UploadError\nNotebook did not load"])
+    E -->|"Yes"| G["Source picker\ndialog is open ✓"]
+
+    G --> H["Loop: for each source\nin notebook config"]
+
+    H --> I{"Source\ntype?"}
+
+    I -->|"type: file"| J["add_file_source()"]
+    I -->|"type: url"| K["add_url_source()"]
+
+    J --> J1{"File already\nin sources list?"}
+    J1 -->|"yes"| J2(["⏭ SKIP — duplicate"])
+    J1 -->|"no"| J3["_open_source_picker()\nEnsure dialog open"]
+    J3 --> J4["expect_file_chooser()\n+ click 'Upload files'\nIntercepted by Playwright\n— no OS popup shown"]
+    J4 --> J5["set_files(absolute path)\nFile injected directly"]
+    J5 --> J6["Click Insert/Add\nto confirm upload"]
+    J6 --> J7{"Filename appears\nin sources list\nwithin 90s?"}
+    J7 -->|"no"| J8(["❌ UploadError\nTimeout"])
+    J7 -->|"yes"| J9(["✅ OK"])
+
+    K --> K1{"URL already\nin sources list?"}
+    K1 -->|"yes"| K2(["⏭ SKIP — duplicate"])
+    K1 -->|"no"| K3["_open_source_picker()"]
+    K3 --> K4["Click 'Websites' button"]
+    K4 --> K5["Fill URL in input field"]
+    K5 --> K6["Click Insert to confirm"]
+    K6 --> K7(["✅ OK"])
+
+    J2 --> L{"More\nsources?"}
+    J8 --> L
+    J9 --> L
+    K2 --> L
+    K7 --> L
+
+    L -->|"yes"| H
+    L -->|"no"| M["Return result\nok / failed / skipped counts"]
+    M --> N(["📊 Back to main loop"])
+
+    style A fill:#4A90D9,color:#fff,stroke:none
+    style C fill:#95a5a6,color:#fff,stroke:none
+    style F fill:#e74c3c,color:#fff,stroke:none
+    style J8 fill:#e74c3c,color:#fff,stroke:none
+    style J2 fill:#f39c12,color:#fff,stroke:none
+    style K2 fill:#f39c12,color:#fff,stroke:none
+    style J9 fill:#27ae60,color:#fff,stroke:none
+    style K7 fill:#27ae60,color:#fff,stroke:none
+    style D fill:#2980b9,color:#fff,stroke:none
+    style J fill:#2980b9,color:#fff,stroke:none
+    style K fill:#2980b9,color:#fff,stroke:none
+    style N fill:#4A90D9,color:#fff,stroke:none
+  </div>
+</div>
+
+<!-- ─────────────────────────────────────────────────────────── -->
+<!-- DIAGRAM 3: Config Validation Flow                           -->
+<!-- ─────────────────────────────────────────────────────────── -->
+<div class="card">
+  <h2>Config Validation Flow (config.py)</h2>
+  <div class="mermaid">
+flowchart TD
+    A(["📄 Load notebooks.json"]) --> B{"File\nexists?"}
+    B -->|"no"| B1(["❌ ConfigError"])
+    B -->|"yes"| C{"base_docs_dir\nexists on disk?"}
+    C -->|"no"| C1(["❌ ConfigError"])
+    C -->|"yes"| D["Loop: for each notebook entry"]
+
+    D --> E{"URL has\nREPLACE_WITH_\nNOTEBOOK_ID?"}
+    E -->|"yes"| E1(["⚠️ Warning + Skip"])
+    E -->|"no"| F{"URL starts with\nnotebooklm.google.com?"}
+    F -->|"no"| F1(["❌ ConfigError"])
+    F -->|"yes"| G["Loop: for each source"]
+
+    G --> H{"Source\ntype?"}
+    H -->|"file"| I{"File extension\nin allowed set?\n.pdf .pptx .docx\n.txt .md"}
+    I -->|"no"| I1(["❌ ConfigError"])
+    I -->|"yes"| J{"Path traversal\ncheck:\nstays inside\nbase_docs_dir?"}
+    J -->|"no"| J1(["❌ ConfigError\nSecurity violation"])
+    J -->|"yes"| K{"File exists\non disk?"}
+    K -->|"no"| K1(["⚠️ Warning + Skip"])
+    K -->|"yes"| L(["✅ Add to\nvalidated list"])
+
+    H -->|"url"| M{"Starts with\nhttps://?"}
+    M -->|"no"| M1(["❌ ConfigError"])
+    M -->|"yes"| N(["✅ Add to\nvalidated list"])
+
+    L --> O{"More\nsources?"}
+    N --> O
+    K1 --> O
+    O -->|"yes"| G
+    O -->|"no"| P{"More\nnotebooks?"}
+    E1 --> P
+    P -->|"yes"| D
+    P -->|"no"| Q(["✅ Return validated\nnotebooks list"])
+
+    style A fill:#4A90D9,color:#fff,stroke:none
+    style B1 fill:#e74c3c,color:#fff,stroke:none
+    style C1 fill:#e74c3c,color:#fff,stroke:none
+    style F1 fill:#e74c3c,color:#fff,stroke:none
+    style I1 fill:#e74c3c,color:#fff,stroke:none
+    style J1 fill:#e74c3c,color:#fff,stroke:none
+    style M1 fill:#e74c3c,color:#fff,stroke:none
+    style E1 fill:#f39c12,color:#fff,stroke:none
+    style K1 fill:#f39c12,color:#fff,stroke:none
+    style L fill:#27ae60,color:#fff,stroke:none
+    style N fill:#27ae60,color:#fff,stroke:none
+    style Q fill:#27ae60,color:#fff,stroke:none
+  </div>
+</div>
+
+<!-- Legend -->
+<div class="card">
+  <h2>Legend</h2>
+  <div class="legend">
+    <div class="legend-item"><div class="dot" style="background:#4A90D9"></div> Entry / User action</div>
+    <div class="legend-item"><div class="dot" style="background:#27ae60"></div> Success / OK</div>
+    <div class="legend-item"><div class="dot" style="background:#e74c3c"></div> Error / Failure</div>
+    <div class="legend-item"><div class="dot" style="background:#f39c12"></div> Warning / Skip</div>
+    <div class="legend-item"><div class="dot" style="background:#8e44ad"></div> Authentication (auth.py)</div>
+    <div class="legend-item"><div class="dot" style="background:#e67e22"></div> Config loading (config.py)</div>
+    <div class="legend-item"><div class="dot" style="background:#2980b9"></div> Browser automation (uploader.py)</div>
+    <div class="legend-item"><div class="dot" style="background:#95a5a6"></div> Skipped (no sources)</div>
+  </div>
+</div>
+
+<script>
+  mermaid.initialize({
+    startOnLoad: true,
+    theme: 'default',
+    flowchart: { curve: 'basis', padding: 20 },
+    themeVariables: {
+      fontSize: '13px',
+      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+    }
+  });
+</script>
+</body>
+</html>
